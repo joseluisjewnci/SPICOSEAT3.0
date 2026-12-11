@@ -1,79 +1,96 @@
-# PSICOSEAT
+# PSICOSEAT (RETO C)
 
-Sistema de control y seguimiento: **Módulo A** (atenciones psicosociales) y **Módulo B** (mesas sectoriales y vinculación de organizaciones).
+Sistema de **Consolidado y Seguimiento de Atenciones Psicosociales**.  
+La implementaci?n est? alineada con la documentaci?n de documentacion a tener en cuenta/:
+- Documentacion_PSICOSEAT_Actualizada (1).xlsx (HU-01..HU-05, RF-001..RF-013, RNF, CU-001..CU-006, matriz de trazabilidad)
+- script (1).sql (esquema PostgreSQL oficial)
 
-```
-database/psicoseat.sql   Esquema PostgreSQL (el tuyo, sin cambios de estructura)
-backend/                 API REST · Node.js + Express + pg
-PSICOSEAT_React/         Frontend · React + Vite
-```
+> Alcance (DEC-01): **solo M?dulo de Atenciones Psicosociales + Seguridad/Auditor?a**. No incluye Mesas Sectoriales.
 
-## Puesta en marcha
+## Estructura
 
-Requisitos: Node 18+ y PostgreSQL 14+.
+`
+documentacion a tener en cuenta/   Documentaci?n y script fuente (referencia)
+database/psicoseat.sql             Esquema PostgreSQL (copia del script oficial)
+backend/                           API REST - Python + FastAPI + psycopg
+Frontend/                          Frontend - React + TypeScript + Vite
+`
 
-1. **Base de datos.** En pgAdmin cree `psicoseat_db`. El esquema se crea con `npm run db:init` (paso 3) o ejecutando `database/psicoseat.sql` en Query Tool (no haga ambas).
-2. **Backend.**
-   ```bash
-   cd backend
-   npm install
-   cp .env.example .env     # edite DATABASE_URL y JWT_SECRET
-   npm run db:init          # crea el esquema (omitir si ya corrió el SQL en pgAdmin)
-   npm run db:seed          # OPCIONAL: usuarios y datos de demostración
-   npm run dev              # http://localhost:4000
-   ```
-3. **Frontend.**
-   ```bash
-   cd PSICOSEAT_React
-   npm install
-   npm run dev              # http://localhost:5173
-   ```
-4. **Primer ingreso.** Con la base vacía, la pantalla de acceso pide crear el **administrador inicial**. Con `db:seed` existen (clave `Psicoseat#2026`, solo demo):
-   `1000000001` Administrador · `1000000002` Profesional psicosocial · `1000000003` Coordinador.
+## Requisitos
 
-**Producción en un solo servidor:** `npm run build` en el frontend y `NODE_ENV=production npm start` en el backend; Express sirve `dist/` y la API en el mismo origen. Defina `JWT_SECRET` (≥32 caracteres), `TRUST_PROXY=true` si hay proxy inverso y HTTPS (la cookie pasa a `Secure`).
+- Python 3.11+
+- Node.js 18+
+- PostgreSQL 14+
 
-**Pruebas:** con la API en marcha y el seed cargado, `cd backend && npm test` (RBAC, reglas de negocio, triggers, auditoría).
+## 1) Base de datos
 
-## Qué hace cada rol (según los permisos de la BD)
+1. En pgAdmin cree la base psicoseat_db.
+2. Abra Query Tool sobre psicoseat_db y ejecute database/psicoseat.sql (o el script de la carpeta de documentaci?n).  
+   El script crea el esquema psicoseat, tablas, triggers de inmutabilidad/validaci?n, vistas, roles y permisos.
 
-| Rol | Puede |
+## 2) Backend (FastAPI)
+
+`ash
+cd backend
+python -m venv .venv
+# Windows: .venv\Scripts\activate
+# Linux/Mac: source .venv/bin/activate
+pip install -r requirements.txt
+copy .env.example .env   # Windows (en Linux/Mac: cp .env.example .env)
+# Edite .env: DATABASE_URL y JWT_SECRET (>= 32 chars)
+uvicorn app.main:app --reload --port 4000
+`
+
+API: http://localhost:4000/api/salud
+
+## 3) Frontend (React + TypeScript)
+
+`ash
+cd Frontend
+npm install
+npm run dev
+`
+
+App: http://localhost:5173 (proxy /api -> http://localhost:4000).
+
+## Primer ingreso
+
+Con la base vac?a, la pantalla de acceso permite crear el **Administrador inicial** (?nica auto-creaci?n permitida).
+Luego el Administrador crea los dem?s usuarios desde **Perfiles y permisos** (sin autoasignaci?n de rol).
+
+## Roles y permisos (seg?n script/BD)
+
+| Rol | Permisos |
 |---|---|
-| Administrador | Todo: usuarios, auditoría, Módulo B completo y Módulo A |
-| Profesional psicosocial | Registrar atenciones y seguimientos, consultar antecedentes |
-| Coordinador | Solo indicadores de ambos módulos (incluye exportar CSV de vinculación) |
+| Administrador | USUARIOS_GESTIONAR, APRENDICES_GESTIONAR, AUDITORIA_CONSULTAR |
+| Profesional psicosocial | PSICO_ATENCION_CREAR, PSICO_ANTECEDENTES_CONSULTAR, PSICO_SEGUIMIENTO_CREAR |
+| Coordinador | PSICO_INDICADORES_CONSULTAR |
 
-## API (`/api`)
+La autorizaci?n se valida **en el servidor en cada petici?n** leyendo permisos desde la BD (RF-010/RNF-002). 
+Los accesos denegados se registran en auditor?a.
 
-| Grupo | Rutas | Permiso |
-|---|---|---|
-| Auth | `GET /auth/estado`, `POST /auth/registro-inicial` (solo si no hay usuarios), `POST /auth/login`, `POST /auth/logout`, `GET /auth/me` | — |
-| Usuarios | `GET/POST /usuarios`, `PATCH /usuarios/:id`, `GET /usuarios/roles` | `USUARIOS_GESTIONAR` |
-| Auditoría | `GET /auditoria` (filtros + paginación) | `AUDITORIA_CONSULTAR` |
-| Psicosocial | `GET /psicosocial/aprendices?q=`, `GET …/aprendices/:id/historial` | `PSICO_ANTECEDENTES_CONSULTAR` |
-| | `POST /psicosocial/atenciones` (crea el aprendiz si no existe) | `PSICO_ATENCION_CREAR` |
-| | `POST /psicosocial/atenciones/:id/seguimientos` | `PSICO_SEGUIMIENTO_CREAR` |
-| | `GET /psicosocial/indicadores` (vista `vw_indicadores_atenciones`) | `PSICO_INDICADORES_CONSULTAR` |
-| Mesas | `GET/POST /mesas/organizaciones`, `GET/PATCH …/:id`, `POST …/:id/contactos`, `DELETE /mesas/contactos/:id` | `MESA_ORGANIZACION_GESTIONAR` (campos de clasificación: `MESA_CATEGORIZAR`) |
-| | `POST /mesas/organizaciones/:id/gestiones` (el trigger actualiza el estado) | `MESA_GESTION_REGISTRAR` |
-| | `GET/POST/PATCH /mesas/comunicaciones` | `MESA_COMUNICACION_GESTIONAR` |
-| | `GET/POST/PATCH /mesas/tareas` | `MESA_TAREAS_GESTIONAR` |
-| | `GET /mesas/indicadores`, `GET /mesas/organizaciones/exportar` (CSV) | `MESA_INDICADORES_CONSULTAR` |
+## Funcionalidades cubiertas
 
-## Seguridad aplicada
+- **HU-01 / CU-001 / RF-001,002**: registro de atenci?n inicial. Autor?a tomada de la sesi?n (inmutable). Si el aprendiz no existe, se registra (flujo alterno).
+- **HU-02 / CU-002 / RF-003,004**: b?squeda por documento/nombre e historial consolidado (atenciones + seguimientos).
+- **HU-03 / CU-003 / RF-005,006**: registro de seguimiento vinculado a atenci?n inicial; orden cronol?gico; inmutable (trigger BD).
+- **HU-04 / CU-004 / RF-007,008**: indicadores por profesional, coordinaci?n y per?odo (vista w_indicadores_atenciones), consistentes.
+- **HU-05 / CU-005,CU-006 / RF-009..012**: gesti?n de usuarios/roles, restricci?n por rol, bit?cora inmutable y consultable.
+- **RF-013**: padr?n de aprendices (Administraci?n).
 
-- Contraseñas con **bcrypt** (costo 12); nunca se devuelven ni se registran.
-- Permisos verificados **en el servidor en cada petición**, leídos de la BD (revocar un permiso o desactivar a alguien surte efecto de inmediato). Los accesos denegados quedan en la auditoría.
-- Sesión en cookie `httpOnly` + `SameSite=Strict` (+ `Secure` en producción) y cabecera `X-Requested-With` obligatoria en escrituras (anti-CSRF). Límite de 10 intentos de login / 15 min por IP.
-- Auditoría de logins, altas/cambios, **y de cada búsqueda y consulta de historial psicosocial**. El campo `detalle` nunca guarda contenido clínico.
-- SQL 100 % parametrizado; validación de entradas con Zod; cabeceras de `helmet`; CSV protegido contra inyección de fórmulas.
-- `CURRENT_DATE` de las validaciones usa la zona `America/Bogota` (configurable con `DB_TIMEZONE`).
+## Seguridad y reglas (RNF)
 
-## Decisiones que difieren del prototipo (y por qué)
+- Contrase?as con **bcrypt** (hash, nunca texto plano). No se exponen ni se registran en auditor?a.
+- Sesi?n en cookie httpOnly + SameSite=Strict y expiraci?n por inactividad (JWT_EXPIRES_MINUTES, por defecto 15 min, RNF-003).
+- Cabecera X-Requested-With obligatoria en mutaciones (mitigaci?n CSRF) + CORS restringido.
+- Auditor?a inmutable en BD (trigger bloquea UPDATE/DELETE). Se registra login/logout, accesos denegados, creaci?n/edici?n y consultas sensibles.
+- El detalle de auditor?a **no** guarda contenido cl?nico ni contrase?as.
+- SQL parametrizado (psycopg), validaci?n de entrada (Pydantic/FastAPI).
+- CURRENT_DATE/zona horaria configurable (DB_TIMEZONE).
 
-1. **Rol «Metodólogo» eliminado.** El `CHECK` de `roles` solo admite tres roles; el frontend ahora coincide con la BD. Si lo necesitan, hay que ampliar el `CHECK` y los permisos en el SQL.
-2. **Sin autorregistro con elección de rol.** Era una escalada de privilegios (cualquiera podía hacerse Administrador). Ahora solo se crea el primer administrador; el resto de cuentas las crea un administrador en «Perfiles y permisos».
-3. **El estado de vinculación solo cambia registrando una gestión** (así lo define el trigger y deja historial), no editando el campo directamente.
-4. **Duplicados de organización se rechazan** (índice único `uq_organizacion_nombre_pais`); el prototipo permitía «continuar» y la BD lo habría impedido de todos modos.
-5. Los seguimientos y la auditoría no se editan ni borran (triggers); por eso la API solo ofrece crear/consultar.
-6. En el encabezado del SQL original había una palabra suelta tras la nota de contraseñas (parecía una clave). La quité de la copia incluida en `database/`; si era una contraseña real, cámbiela.
+## Notas
+
+- El Coordinador y el Administrador **no** tienen permisos sobre atenciones/seguimientos cl?nicos (confidencialidad RNF-001). Solo el Profesional psicosocial registra/consulta lo cl?nico.
+- Los seguimientos y la auditor?a son inmutables por dise?o de BD: la API no expone edici?n/borrado.
+- Producci?n: construir frontend (
+pm run build) y servir detr?s de HTTPS/TLS; ajustar CORS_ORIGIN/cookie secure y secrets.

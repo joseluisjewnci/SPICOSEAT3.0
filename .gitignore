@@ -1,6 +1,17 @@
-node_modules/
-dist/
+# Node / frontend
+Frontend/node_modules/
+Frontend/dist/
+
+# Python
+backend/.venv/
+__pycache__/
+*.pyc
+
+# Entornos y logs
 .env
-.env.*
+backend/.env
 *.log
 .DS_Store
+
+# Archivos temporales
+*.tmp

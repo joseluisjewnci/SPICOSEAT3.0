@@ -1,8 +1,9 @@
 /*
   BASE DE DATOS: PSICOSEAT
   Motor: PostgreSQL 14+
-  Descripción: Sistema Integral de Control, Organización y Seguimiento
-               de Equipos, Actividades y Tareas.
+  Descripción: Sistema de Consolidado y Seguimiento de Atenciones Psicosociales (RETO C).
+  Cobertura: HU-01 a HU-05, Requisitos Funcionales RF-001 a RF-013,
+             Casos de Uso CU-001 a CU-007 y Pruebas de Aceptación PA-01 a PA-06.
 
   IMPORTANTE:
   1. En pgAdmin, cree una base de datos llamada psicoseat_db.
@@ -19,7 +20,7 @@ CREATE SCHEMA IF NOT EXISTS psicoseat;
 SET search_path TO psicoseat, public;
 
 -- =========================================================
--- 2. SEGURIDAD: ROLES, USUARIOS Y PERMISOS
+-- 2. SEGURIDAD: ROLES, USUARIOS Y PERMISOS (HU-05 / RF-009, RF-010)
 -- =========================================================
 CREATE TABLE roles (
     id_rol BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -28,8 +29,7 @@ CREATE TABLE roles (
     activo BOOLEAN NOT NULL DEFAULT TRUE,
     creado_en TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT ck_roles_nombre CHECK (
-        nombre IN ('Administrador', 'Profesional psicosocial',
-                   'Coordinador')
+        nombre IN ('Administrador', 'Profesional psicosocial', 'Coordinador')
     )
 );
 
@@ -40,7 +40,7 @@ CREATE TABLE permisos (
     modulo VARCHAR(30) NOT NULL,
     descripcion TEXT,
     CONSTRAINT ck_permisos_modulo
-        CHECK (modulo IN ('TRANSVERSAL', 'PSICOSOCIAL', 'MESAS_SECTORIALES'))
+        CHECK (modulo IN ('TRANSVERSAL', 'PSICOSOCIAL'))
 );
 
 CREATE TABLE rol_permiso (
@@ -68,7 +68,7 @@ CREATE INDEX idx_usuarios_rol ON usuarios(id_rol);
 CREATE INDEX idx_usuarios_activos ON usuarios(activo);
 
 -- =========================================================
--- 3. MÓDULO A: ATENCIONES PSICOSOCIALES
+-- 3. PADRÓN DE APRENDICES Y ATENCIONES PSICOSOCIALES (HU-01 A HU-05)
 -- =========================================================
 CREATE TABLE coordinaciones (
     id_coordinacion BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -77,6 +77,7 @@ CREATE TABLE coordinaciones (
     activa BOOLEAN NOT NULL DEFAULT TRUE
 );
 
+-- Gestionado por el Administrador (HU-05 / RF-013 / CU-007)
 CREATE TABLE aprendices (
     id_aprendiz BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     tipo_documento VARCHAR(20) NOT NULL,
@@ -88,7 +89,9 @@ CREATE TABLE aprendices (
     ficha VARCHAR(30),
     programa_formacion VARCHAR(150),
     estado VARCHAR(20) NOT NULL DEFAULT 'Activo',
+    creado_por BIGINT REFERENCES usuarios(id_usuario),
     creado_en TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    actualizado_en TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT ck_aprendiz_estado
         CHECK (estado IN ('Activo', 'Inactivo', 'Retirado'))
 );
@@ -96,6 +99,10 @@ CREATE TABLE aprendices (
 CREATE INDEX idx_aprendices_nombre
     ON aprendices (apellidos, nombres);
 
+CREATE INDEX idx_aprendices_ficha
+    ON aprendices (ficha);
+
+-- Atenciones iniciales registradas por Profesional psicosocial (HU-01 / RF-001, RF-002 / CU-001)
 CREATE TABLE atenciones_psicosociales (
     id_atencion BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     id_aprendiz BIGINT NOT NULL REFERENCES aprendices(id_aprendiz),
@@ -117,6 +124,7 @@ CREATE INDEX idx_atenciones_profesional_fecha
 CREATE INDEX idx_atenciones_coordinacion_fecha
     ON atenciones_psicosociales(id_coordinacion, fecha_atencion);
 
+-- Sesiones posteriores de seguimiento (HU-03 / RF-005, RF-006 / CU-003)
 CREATE TABLE seguimientos_psicosociales (
     id_seguimiento BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     id_atencion BIGINT NOT NULL
@@ -130,7 +138,7 @@ CREATE TABLE seguimientos_psicosociales (
 CREATE INDEX idx_seguimientos_atencion_fecha
     ON seguimientos_psicosociales(id_atencion, fecha_seguimiento);
 
--- Impide que se registre un seguimiento anterior a la atención inicial.
+-- Impide que se registre un seguimiento anterior a la atención inicial (RN-05 / PA-03).
 CREATE OR REPLACE FUNCTION validar_fecha_seguimiento()
 RETURNS TRIGGER AS $$
 DECLARE
@@ -158,7 +166,7 @@ CREATE TRIGGER trg_validar_fecha_seguimiento
 BEFORE INSERT OR UPDATE ON seguimientos_psicosociales
 FOR EACH ROW EXECUTE FUNCTION validar_fecha_seguimiento();
 
--- Los seguimientos conservan su historial: no se editan ni eliminan.
+-- Los seguimientos conservan su historial cronológico y autoría: no se editan ni eliminan (RF-006 / RNF-007).
 CREATE OR REPLACE FUNCTION impedir_cambios_seguimiento()
 RETURNS TRIGGER AS $$
 BEGIN
@@ -172,165 +180,7 @@ BEFORE UPDATE OR DELETE ON seguimientos_psicosociales
 FOR EACH ROW EXECUTE FUNCTION impedir_cambios_seguimiento();
 
 -- =========================================================
--- 4. MÓDULO B: MESAS SECTORIALES Y ORGANIZACIONES
--- =========================================================
-CREATE TABLE mesas_sectoriales (
-    id_mesa BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    nombre VARCHAR(150) NOT NULL UNIQUE,
-    descripcion TEXT,
-    activa BOOLEAN NOT NULL DEFAULT TRUE
-);
-
-CREATE TABLE tipos_entidad (
-    id_tipo_entidad BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    nombre VARCHAR(100) NOT NULL UNIQUE,
-    descripcion TEXT
-);
-
-CREATE TABLE organizaciones (
-    id_organizacion BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    nombre VARCHAR(200) NOT NULL,
-    id_tipo_entidad BIGINT REFERENCES tipos_entidad(id_tipo_entidad),
-    pais VARCHAR(100) NOT NULL,
-    ambito VARCHAR(20),
-    id_mesa BIGINT REFERENCES mesas_sectoriales(id_mesa),
-    pertinencia TEXT,
-    estado_vinculacion VARCHAR(30) NOT NULL DEFAULT 'Identificada',
-    creado_por BIGINT NOT NULL REFERENCES usuarios(id_usuario),
-    creado_en TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    actualizado_en TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT ck_organizacion_ambito
-        CHECK (ambito IS NULL OR ambito IN ('Nacional', 'Internacional')),
-    CONSTRAINT ck_organizacion_estado
-        CHECK (estado_vinculacion IN
-          ('Identificada', 'Contactada', 'Con respuesta',
-           'Pendiente de respuesta', 'Vinculada'))
-);
-
--- Evita duplicados exactos por nombre y país, ignorando mayúsculas y espacios.
-CREATE UNIQUE INDEX uq_organizacion_nombre_pais
-    ON organizaciones (LOWER(BTRIM(nombre)), LOWER(BTRIM(pais)));
-
-CREATE INDEX idx_organizaciones_mesa ON organizaciones(id_mesa);
-CREATE INDEX idx_organizaciones_estado ON organizaciones(estado_vinculacion);
-CREATE INDEX idx_organizaciones_tipo ON organizaciones(id_tipo_entidad);
-
-CREATE TABLE contactos_organizacion (
-    id_contacto BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    id_organizacion BIGINT NOT NULL
-        REFERENCES organizaciones(id_organizacion) ON DELETE CASCADE,
-    nombre_contacto VARCHAR(150),
-    cargo VARCHAR(120),
-    medio_contacto VARCHAR(30) NOT NULL,
-    dato_contacto VARCHAR(200) NOT NULL,
-    principal BOOLEAN NOT NULL DEFAULT FALSE,
-    creado_en TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT ck_contacto_medio CHECK (
-        medio_contacto IN ('Correo', 'Teléfono', 'Celular',
-                           'Sitio web', 'Otro')
-    )
-);
-
-CREATE INDEX idx_contactos_organizacion
-    ON contactos_organizacion(id_organizacion);
-
--- =========================================================
--- 5. COMUNICACIONES DE ACERCAMIENTO
--- =========================================================
-CREATE TABLE comunicaciones (
-    id_comunicacion BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    id_organizacion BIGINT NOT NULL
-        REFERENCES organizaciones(id_organizacion),
-    creado_por BIGINT NOT NULL REFERENCES usuarios(id_usuario),
-    asunto VARCHAR(200),
-    contenido_borrador TEXT NOT NULL,
-    estado VARCHAR(20) NOT NULL DEFAULT 'Borrador',
-    fecha_contacto DATE,
-    canal_contacto VARCHAR(50),
-    creado_en TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    actualizado_en TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT ck_comunicacion_estado
-        CHECK (estado IN ('Borrador', 'Realizado', 'Cancelado')),
-    CONSTRAINT ck_comunicacion_realizada CHECK (
-        estado <> 'Realizado'
-        OR (fecha_contacto IS NOT NULL AND canal_contacto IS NOT NULL)
-    )
-);
-
-CREATE INDEX idx_comunicaciones_organizacion
-    ON comunicaciones(id_organizacion);
-
--- =========================================================
--- 6. GESTIONES E HISTORIAL DE VINCULACIÓN
--- =========================================================
-CREATE TABLE gestiones_vinculacion (
-    id_gestion BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    id_organizacion BIGINT NOT NULL
-        REFERENCES organizaciones(id_organizacion),
-    id_responsable BIGINT NOT NULL REFERENCES usuarios(id_usuario),
-    fecha_gestion TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    tipo_gestion VARCHAR(100) NOT NULL,
-    observacion TEXT NOT NULL,
-    estado_resultante VARCHAR(30) NOT NULL,
-    creado_en TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT ck_gestion_estado CHECK (
-        estado_resultante IN
-          ('Identificada', 'Contactada', 'Con respuesta',
-           'Pendiente de respuesta', 'Vinculada')
-    )
-);
-
-CREATE INDEX idx_gestiones_organizacion_fecha
-    ON gestiones_vinculacion(id_organizacion, fecha_gestion);
-
--- Actualiza el estado actual de la organización al registrar una gestión.
-CREATE OR REPLACE FUNCTION actualizar_estado_organizacion()
-RETURNS TRIGGER AS $$
-BEGIN
-    UPDATE organizaciones
-       SET estado_vinculacion = NEW.estado_resultante,
-           actualizado_en = CURRENT_TIMESTAMP
-     WHERE id_organizacion = NEW.id_organizacion;
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
-CREATE TRIGGER trg_actualizar_estado_organizacion
-AFTER INSERT ON gestiones_vinculacion
-FOR EACH ROW EXECUTE FUNCTION actualizar_estado_organizacion();
-
--- =========================================================
--- 7. AGENDA DE PRÓXIMOS CONTACTOS
--- =========================================================
-CREATE TABLE tareas_seguimiento (
-    id_tarea BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    id_organizacion BIGINT NOT NULL
-        REFERENCES organizaciones(id_organizacion),
-    id_responsable BIGINT NOT NULL REFERENCES usuarios(id_usuario),
-    fecha_programada DATE NOT NULL,
-    descripcion TEXT,
-    estado VARCHAR(20) NOT NULL DEFAULT 'Pendiente',
-    fecha_cierre DATE,
-    resultado TEXT,
-    creado_por BIGINT NOT NULL REFERENCES usuarios(id_usuario),
-    creado_en TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT ck_tarea_estado
-        CHECK (estado IN ('Pendiente', 'Realizada', 'Cancelada')),
-    CONSTRAINT ck_tarea_cierre CHECK (
-        estado <> 'Realizada'
-        OR (fecha_cierre IS NOT NULL AND resultado IS NOT NULL
-            AND BTRIM(resultado) <> '')
-    )
-);
-
-CREATE INDEX idx_tareas_fecha_estado
-    ON tareas_seguimiento(fecha_programada, estado);
-
-CREATE INDEX idx_tareas_responsable
-    ON tareas_seguimiento(id_responsable, estado);
-
--- =========================================================
--- 8. AUDITORÍA DEL SISTEMA
+-- 4. AUDITORÍA DEL SISTEMA (HU-05 / RF-011, RF-012 / CU-006 / RNF-005)
 -- =========================================================
 CREATE TABLE auditoria (
     id_auditoria BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -366,7 +216,7 @@ BEFORE UPDATE OR DELETE ON auditoria
 FOR EACH ROW EXECUTE FUNCTION impedir_cambios_auditoria();
 
 -- =========================================================
--- 9. VISTAS PARA CONSULTAS E INDICADORES
+-- 5. VISTAS PARA ANTECEDENTES E INDICADORES (HU-02, HU-04 / PA-02, PA-04, PA-06)
 -- =========================================================
 CREATE OR REPLACE VIEW vw_historial_psicosocial AS
 SELECT
@@ -375,19 +225,29 @@ SELECT
     ap.numero_documento,
     ap.nombres,
     ap.apellidos,
+    ap.ficha,
+    ap.programa_formacion,
+    ap.estado AS estado_aprendiz,
     at.id_atencion,
     at.fecha_atencion,
     at.motivo_consulta,
     at.observaciones AS observaciones_atencion,
-    at.id_profesional,
+    at.id_profesional AS id_profesional_atencion,
+    u_at.nombres || ' ' || u_at.apellidos AS profesional_atencion,
     s.id_seguimiento,
     s.fecha_seguimiento,
-    s.observaciones AS observaciones_seguimiento
+    s.observaciones AS observaciones_seguimiento,
+    s.id_profesional AS id_profesional_seguimiento,
+    u_seg.nombres || ' ' || u_seg.apellidos AS profesional_seguimiento
 FROM aprendices ap
 JOIN atenciones_psicosociales at
   ON at.id_aprendiz = ap.id_aprendiz
+JOIN usuarios u_at
+  ON u_at.id_usuario = at.id_profesional
 LEFT JOIN seguimientos_psicosociales s
-  ON s.id_atencion = at.id_atencion;
+  ON s.id_atencion = at.id_atencion
+LEFT JOIN usuarios u_seg
+  ON u_seg.id_usuario = s.id_profesional;
 
 CREATE OR REPLACE VIEW vw_indicadores_atenciones AS
 SELECT
@@ -399,59 +259,38 @@ FROM atenciones_psicosociales
 GROUP BY id_profesional, id_coordinacion,
          DATE_TRUNC('month', fecha_atencion)::DATE;
 
-CREATE OR REPLACE VIEW vw_indicadores_vinculacion AS
-SELECT
-    o.id_mesa,
-    o.estado_vinculacion,
-    COUNT(*) AS total_organizaciones
-FROM organizaciones o
-GROUP BY o.id_mesa, o.estado_vinculacion;
-
-CREATE OR REPLACE VIEW vw_tareas_vencidas AS
-SELECT
-    t.id_tarea,
-    t.id_organizacion,
-    o.nombre AS organizacion,
-    t.id_responsable,
-    t.fecha_programada,
-    t.descripcion
-FROM tareas_seguimiento t
-JOIN organizaciones o ON o.id_organizacion = t.id_organizacion
-WHERE t.estado = 'Pendiente'
-  AND t.fecha_programada < CURRENT_DATE;
-
 -- =========================================================
--- 10. DATOS INICIALES: ROLES Y PERMISOS
+-- 6. DATOS INICIALES: ROLES Y PERMISOS (RF-009, RF-010, RF-013)
 -- =========================================================
 INSERT INTO roles (nombre, descripcion) VALUES
-('Administrador', 'Administra usuarios, permisos, auditoría, categorización y gestión del módulo de Mesas Sectoriales.'),
-('Profesional psicosocial', 'Registra atenciones y seguimientos y consulta antecedentes autorizados.'),
-('Coordinador', 'Consulta indicadores de los módulos autorizados.')
+('Administrador', 'Gestiona perfiles, padrón de aprendices, roles diferenciados, restricciones de acceso y auditoría.'),
+('Profesional psicosocial', 'Registra atenciones iniciales, consulta antecedentes y documenta seguimientos cronológicos.'),
+('Coordinador', 'Visualiza indicadores estadísticos de atenciones por profesional, coordinación y período.')
 ON CONFLICT (nombre) DO NOTHING;
 
 INSERT INTO permisos (codigo, nombre, modulo, descripcion) VALUES
-('USUARIOS_GESTIONAR', 'Gestionar usuarios y roles', 'TRANSVERSAL', 'Crear, editar y desactivar usuarios.'),
-('AUDITORIA_CONSULTAR', 'Consultar auditoría', 'TRANSVERSAL', 'Consultar la bitácora de eventos.'),
-('PSICO_ATENCION_CREAR', 'Registrar atención inicial', 'PSICOSOCIAL', 'Crear atenciones psicosociales.'),
-('PSICO_ANTECEDENTES_CONSULTAR', 'Consultar antecedentes', 'PSICOSOCIAL', 'Buscar aprendices y consultar historial.'),
-('PSICO_SEGUIMIENTO_CREAR', 'Registrar seguimiento', 'PSICOSOCIAL', 'Registrar sesiones de seguimiento.'),
-('PSICO_INDICADORES_CONSULTAR', 'Consultar indicadores psicosociales', 'PSICOSOCIAL', 'Consultar estadísticas de atenciones.'),
-('MESA_ORGANIZACION_GESTIONAR', 'Gestionar organizaciones', 'MESAS_SECTORIALES', 'Registrar organizaciones y contactos.'),
-('MESA_CATEGORIZAR', 'Categorizar organizaciones', 'MESAS_SECTORIALES', 'Clasificar organizaciones por ámbito, mesa, pertinencia y filtrar prospectos.'),
-('MESA_COMUNICACION_GESTIONAR', 'Gestionar comunicaciones', 'MESAS_SECTORIALES', 'Crear borradores y registrar contactos realizados.'),
-('MESA_GESTION_REGISTRAR', 'Registrar gestiones', 'MESAS_SECTORIALES', 'Registrar historial y estado de vinculación.'),
-('MESA_TAREAS_GESTIONAR', 'Gestionar próximos contactos', 'MESAS_SECTORIALES', 'Programar y cerrar tareas de seguimiento.'),
-('MESA_INDICADORES_CONSULTAR', 'Consultar indicadores sectoriales', 'MESAS_SECTORIALES', 'Consultar y exportar indicadores.')
+('USUARIOS_GESTIONAR', 'Gestionar usuarios y roles', 'TRANSVERSAL', 'Crear, editar y desactivar perfiles de usuario (RF-009).'),
+('APRENDICES_GESTIONAR', 'Gestionar padrón de aprendices', 'TRANSVERSAL', 'Registrar y actualizar aprendices en el padrón institucional (RF-013).'),
+('AUDITORIA_CONSULTAR', 'Consultar auditoría', 'TRANSVERSAL', 'Consultar la bitácora inmutable de eventos (RF-012).'),
+('PSICO_ATENCION_CREAR', 'Registrar atención inicial', 'PSICOSOCIAL', 'Registrar atenciones psicosociales iniciales (RF-001, RF-002).'),
+('PSICO_ANTECEDENTES_CONSULTAR', 'Consultar antecedentes', 'PSICOSOCIAL', 'Buscar aprendices y visualizar historial consolidado (RF-003, RF-004).'),
+('PSICO_SEGUIMIENTO_CREAR', 'Registrar seguimiento', 'PSICOSOCIAL', 'Documentar sesiones posteriores en orden cronológico (RF-005, RF-006).'),
+('PSICO_INDICADORES_CONSULTAR', 'Consultar indicadores psicosociales', 'PSICOSOCIAL', 'Visualizar estadísticas por profesional, coordinación y período (RF-007, RF-008).')
 ON CONFLICT (codigo) DO NOTHING;
 
--- Administrador: todos los permisos (incluye categorización y gestión de Mesas Sectoriales).
+-- Administrador: gestión de usuarios, padrón de aprendices y auditoría (sin acceso a datos clínicos).
 INSERT INTO rol_permiso (id_rol, id_permiso)
 SELECT r.id_rol, p.id_permiso
 FROM roles r CROSS JOIN permisos p
 WHERE r.nombre = 'Administrador'
+  AND p.codigo IN (
+    'USUARIOS_GESTIONAR',
+    'APRENDICES_GESTIONAR',
+    'AUDITORIA_CONSULTAR'
+  )
 ON CONFLICT DO NOTHING;
 
--- Profesional psicosocial: funciones del Módulo A.
+-- Profesional psicosocial: registro de atenciones, consulta de antecedentes y seguimientos.
 INSERT INTO rol_permiso (id_rol, id_permiso)
 SELECT r.id_rol, p.id_permiso
 FROM roles r CROSS JOIN permisos p
@@ -463,18 +302,35 @@ WHERE r.nombre = 'Profesional psicosocial'
   )
 ON CONFLICT DO NOTHING;
 
--- Coordinador: indicadores de ambos módulos.
+-- Coordinador: indicadores estadísticos agregados.
 INSERT INTO rol_permiso (id_rol, id_permiso)
 SELECT r.id_rol, p.id_permiso
 FROM roles r CROSS JOIN permisos p
 WHERE r.nombre = 'Coordinador'
-  AND p.codigo IN (
-    'PSICO_INDICADORES_CONSULTAR',
-    'MESA_INDICADORES_CONSULTAR'
-  )
+  AND p.codigo = 'PSICO_INDICADORES_CONSULTAR'
 ON CONFLICT DO NOTHING;
+
+-- =========================================================
+-- 7. CONSULTAS DE COMPROBACIÓN
+-- =========================================================
+-- Ejecutar para comprobar que las tablas fueron creadas:
+-- SELECT table_name
+-- FROM information_schema.tables
+-- WHERE table_schema = 'psicoseat'
+-- ORDER BY table_name;
+
+-- Consultar roles:
+-- SELECT * FROM psicoseat.roles ORDER BY id_rol;
+
+-- Consultar permisos por rol:
+-- SELECT r.nombre AS rol, p.codigo, p.nombre AS permiso
+-- FROM psicoseat.rol_permiso rp
+-- JOIN psicoseat.roles r ON r.id_rol = rp.id_rol
+-- JOIN psicoseat.permisos p ON p.id_permiso = rp.id_permiso
+-- ORDER BY r.nombre, p.codigo;
 
 -- NOTA DE SEGURIDAD:
 -- Los permisos definidos aquí son datos de referencia. La aplicación/API
--- debe comprobarlos en el servidor en cada operación. No basta con ocultar
--- botones en la interfaz.
+-- debe comprobarlos en el servidor en cada operación (RF-010 / RNF-002).
+-- El Administrador y el Coordinador tienen bloqueado el acceso a
+-- atenciones_psicosociales y seguimientos_psicosociales (RNF-001).
